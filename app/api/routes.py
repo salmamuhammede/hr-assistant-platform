@@ -1,7 +1,9 @@
+
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, UploadFile
 from langgraph.types import Command
+from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.agents.graph import graph
@@ -22,11 +24,15 @@ class Decision(BaseModel):
 
 def respond(result: dict, thread_id: str) -> dict:
     if "__interrupt__" in result:
+        reply = result["__interrupt__"][0].value
+        logger.info("Confirmation required | thread_id={}", thread_id)
         return {
             "thread_id": thread_id,
             "needs_confirmation": True,
-            "reply": result["__interrupt__"][0].value,
+            "reply": reply,
         }
+
+    logger.info("Response generated | thread_id={}", thread_id)
     return {
         "thread_id": thread_id,
         "needs_confirmation": False,
@@ -36,30 +42,96 @@ def respond(result: dict, thread_id: str) -> dict:
 
 @router.get("/health")
 def health() -> dict:
+    logger.debug("Health check requested")
     return {"status": "ok"}
 
 
 @router.post("/chat")
 def chat(body: Message) -> dict:
     thread_id = str(uuid4())
+
+    logger.info("Chat request received | thread_id={}", thread_id)
+
     if is_injection(body.message):
-        return respond({"reply": "Sorry, I can't follow that request."}, thread_id)
-    config = {"configurable": {"thread_id": thread_id}}
-    return respond(graph.invoke({"message": body.message}, config), thread_id)
+        logger.warning("Prompt injection detected | thread_id={}", thread_id)
+        return respond(
+            {"reply": "Sorry, I can't follow that request."},
+            thread_id,
+        )
+
+    try:
+        config = {"configurable": {"thread_id": thread_id}}
+        result = graph.invoke({"message": body.message}, config)
+        return respond(result, thread_id)
+
+    except Exception:
+        logger.exception("Chat request failed | thread_id={}", thread_id)
+        raise
 
 
 @router.post("/confirm")
 def confirm(body: Decision) -> dict:
+    logger.info(
+        "Confirmation received | thread_id={} | decision={}",
+        body.thread_id,
+        body.decision,
+    )
+
     config = {"configurable": {"thread_id": body.thread_id}}
+
     if "confirm" not in graph.get_state(config).next:
-        raise HTTPException(status_code=404, detail="Nothing waiting for confirmation.")
-    result = graph.invoke(Command(resume=body.decision), config)
-    return respond(result, body.thread_id)
+        logger.warning(
+            "No pending confirmation | thread_id={}",
+            body.thread_id,
+        )
+        raise HTTPException(
+            status_code=404,
+            detail="Nothing waiting for confirmation.",
+        )
+
+    try:
+        result = graph.invoke(Command(resume=body.decision), config)
+        return respond(result, body.thread_id)
+
+    except Exception:
+        logger.exception(
+            "Confirmation failed | thread_id={}",
+            body.thread_id,
+        )
+        raise
 
 
 @router.post("/voice")
 def voice(file: UploadFile) -> dict:
-    text = transcribe(file.file)
-    if not 3 <= len(text) <= 1000:
-        raise HTTPException(status_code=422, detail="Could not understand the audio.")
-    return {"transcript": text, **chat(Message(message=text))}
+    logger.info(
+        "Voice request received | filename={}",
+        file.filename,
+    )
+
+    try:
+        text = transcribe(file.file)
+
+        logger.info("Voice transcription completed")
+
+        if not 3 <= len(text) <= 1000:
+            logger.warning(
+                "Invalid transcription length | length={}",
+                len(text),
+            )
+            raise HTTPException(
+                status_code=422,
+                detail="Could not understand the audio.",
+            )
+
+        return {"transcript": text, **chat(Message(message=text))}
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        logger.exception("Voice request failed")
+        raise
+
+    finally:
+        file.file.close()
+        logger.debug("Uploaded audio file closed")

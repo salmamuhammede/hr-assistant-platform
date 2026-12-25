@@ -2,11 +2,11 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from langchain_core.prompts import ChatPromptTemplate
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_openai import ChatOpenAI
 from langchain_qdrant import QdrantVectorStore
 
+from app.config.prompts import RAG_PROMPT
 from app.config.settings import settings
 from app.guardrails.injection import is_injection
 from app.ingestion.run import build_chunks
@@ -14,17 +14,6 @@ from app.rag.context_selector import ContextSelector
 from app.rag.hybrid_search import HybridSearch
 from app.rag.keyword_search import KeywordSearch
 from app.rag.semantic_search import SemanticSearch
-
-PROMPT = ChatPromptTemplate.from_template(
-    """You are an HR assistant. Answer only from the context.
-If the answer is not there, say you don't know.
-Reply in the language of the question and cite sources like [1].
-
-Context:
-{context}
-
-Question: {question}"""
-)
 
 
 @lru_cache
@@ -73,7 +62,7 @@ def ask(question: str) -> str:
         temperature=settings.temperature,
         timeout=settings.llm_timeout,
     )
-    answer = (PROMPT | llm).invoke(
+    answer = (RAG_PROMPT | llm).invoke(
         {"context": "\n\n".join(blocks), "question": question}
     )
     return answer.content + "\n\nRetrieved:\n" + "\n".join(sources)
