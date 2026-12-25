@@ -30,7 +30,7 @@ def get_keyword_search() -> KeywordSearch:
     return KeywordSearch(build_chunks())
 
 
-def ask(question: str) -> str:
+def retrieve(question: str) -> list:
     store = QdrantVectorStore.from_existing_collection(
         embedding=get_embeddings(),
         url=settings.qdrant_url,
@@ -45,7 +45,14 @@ def ask(question: str) -> str:
     )
     selected = ContextSelector(max_chunks=settings.context_top_k).select(results)
     docs = [doc for doc, _ in selected]
-    docs = [d for d in docs if not is_injection(d.page_content)]
+    return [d for d in docs if not is_injection(d.page_content)]
+
+
+def ask(question: str) -> str:
+    return generate(question, retrieve(question))
+
+
+def generate(question: str, docs: list) -> str:
 
     blocks, sources = [], []
     for i, doc in enumerate(docs, start=1):

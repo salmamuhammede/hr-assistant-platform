@@ -55,6 +55,7 @@ export default function Chat({ hidden, theme, onToggleTheme }) {
 
   const [recording, setRecording] = useState(false)
   const recorder = useRef(null)
+  const thread = useRef(crypto.randomUUID()) // one conversation per page load
 
   const end = useRef(null)
   const add = (role, content, sources = []) =>
@@ -106,6 +107,7 @@ export default function Chat({ hidden, theme, onToggleTheme }) {
         stream.getTracks().forEach((track) => track.stop())
         const form = new FormData()
         form.append('file', new Blob(chunks), 'question.webm')
+        form.append('thread_id', thread.current)
         call('/voice', form)
       }
       recorder.current.start()
@@ -121,7 +123,7 @@ export default function Chat({ hidden, theme, onToggleTheme }) {
     if (message.length < 3 || loading) return
     add('user', message)
     setText('')
-    call('/chat', { message })
+    call('/chat', { message, thread_id: thread.current })
   }
 
   return (

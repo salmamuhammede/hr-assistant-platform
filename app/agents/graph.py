@@ -14,7 +14,7 @@ from app.agents import tools
 from app.config.prompts import (
     get_extraction_prompt,
     get_intent_prompt,
-    get_balance_reply_prompt,
+    get_rewrite_prompt,
 )
 from app.config.settings import settings
 from app.rag.chain import ask
@@ -79,21 +79,29 @@ def extract(message: str, schema: type[BaseModel], example: str):
         return None
 
 
+def contextualize(history: list[dict], message: str) -> str:
+    """Use earlier messages to understand follow-ups like 'make it 3 days'."""
+    if not history:
+        return message
+    return llm(get_rewrite_prompt(history, message)).strip() or message
+
 
 def route(state: State) -> State:
-    label = llm(get_intent_prompt(state["message"])).strip().lower()
+    message = contextualize(state.get("history", []), state["message"])
+    label = llm(get_intent_prompt(message)).strip().lower()
 
     intents = {"question", "balance", "leave", "ticket", "meeting"}
 
-    intent = label if label in intents else "question"
+    words = re.findall(r"[a-z]+", label)
+    intent = next((w for w in reversed(words) if w in intents), "question")
 
     logger.info("Intent classified as: {}", intent)
 
     return {
+        "message": message,
         "intent": intent,
         "history": [{"role": "user", "content": state["message"]}],
     }
-
 
 
 def answer(state: State) -> State:
@@ -115,6 +123,7 @@ def balance(state: State) -> State:
         reply = f"You have {days} leave days left."
 
     return {"reply": reply}
+
 
 def leave(state: State) -> State:
     data = extract(state["message"], Leave, '{"start": "YYYY-MM-DD", "days": 1}')
@@ -157,7 +166,7 @@ def confirm(state: State) -> State:
         if problem:
             return {"reply": problem}
         number = tools.request_leave(data.start, data.days)
-        return {"reply": f"Leave request #{number} sent to your manager."}
+        return {"reply": f"Leave request #{number} saved."}
     if intent == "ticket":
         number = tools.create_hr_ticket(details["subject"])
         return {"reply": f"Ticket #{number} created."}

@@ -2,15 +2,23 @@ from datetime import date, time, timedelta
 
 from loguru import logger
 
+from app.db.database import connect
+
 ANNUAL_BALANCE = 21  # sample data
 NOTICE_DAYS = 7
-REQUESTS: list[dict] = []  # replaced by a database later
-TICKETS: list[dict] = []
-MEETINGS: list[dict] = []
 
 
 def get_leave_balance() -> int:
-    return ANNUAL_BALANCE - sum(r["days"] for r in REQUESTS)
+    with connect() as db:
+        (used,) = db.execute(
+            "SELECT COALESCE(SUM(days), 0) FROM leave_requests"
+        ).fetchone()
+    return ANNUAL_BALANCE - used
+
+
+def insert(sql: str, values: tuple) -> int:
+    with connect() as db:
+        return db.execute(sql, values).lastrowid
 
 
 def check_leave(start: date, days: int) -> str | None:
@@ -25,15 +33,26 @@ def check_leave(start: date, days: int) -> str | None:
 
 
 def request_leave(start: date, days: int) -> int:
-    REQUESTS.append({"id": len(REQUESTS) + 1, "start": start, "days": days})
-    logger.success("Leave request #{} saved", REQUESTS[-1]["id"])
-    return REQUESTS[-1]["id"]
+    number = insert(
+        "INSERT INTO leave_requests (start, days) VALUES (?, ?)",
+        (start.isoformat(), days),
+    )
+    logger.success("Leave request #{} saved", number)
+    return number
 
 
 def create_hr_ticket(subject: str) -> int:
-    TICKETS.append({"id": len(TICKETS) + 1, "subject": subject})
-    logger.success("Ticket #{} saved", TICKETS[-1]["id"])
-    return TICKETS[-1]["id"]
+    number = insert("INSERT INTO tickets (subject) VALUES (?)", (subject,))
+    logger.success("Ticket #{} saved", number)
+    return number
+
+
+def is_booked(day: date, at: time) -> bool:
+    with connect() as db:
+        query = "SELECT 1 FROM meetings WHERE day = ? AND at = ?"
+        return (
+            db.execute(query, (day.isoformat(), at.isoformat())).fetchone() is not None
+        )
 
 
 def check_meeting(day: date, at: time) -> str | None:
@@ -44,7 +63,7 @@ def check_meeting(day: date, at: time) -> str | None:
         problem = "HR works Sunday to Thursday."
     elif not time(9) <= at < time(17):
         problem = "Choose a time between 09:00 and 17:00."
-    elif any(m["day"] == day and m["at"] == at for m in MEETINGS):
+    elif is_booked(day, at):
         problem = "This slot is already booked."
     if problem:
         logger.warning("Meeting rejected: {}", problem)
@@ -52,6 +71,9 @@ def check_meeting(day: date, at: time) -> str | None:
 
 
 def book_hr_meeting(day: date, at: time) -> int:
-    MEETINGS.append({"id": len(MEETINGS) + 1, "day": day, "at": at})
-    logger.success("Meeting #{} saved", MEETINGS[-1]["id"])
-    return MEETINGS[-1]["id"]
+    number = insert(
+        "INSERT INTO meetings (day, at) VALUES (?, ?)",
+        (day.isoformat(), at.isoformat()),
+    )
+    logger.success("Meeting #{} saved", number)
+    return number

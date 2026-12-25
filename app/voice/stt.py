@@ -19,14 +19,9 @@ def transcribe(audio: BinaryIO) -> str:
     try:
         logger.info("Starting audio transcription.")
 
-        segments, info = get_model().transcribe(
-            audio,
-            vad_filter=True
-        )
+        segments, info = get_model().transcribe(audio, vad_filter=True)
 
-        transcription = " ".join(
-            segment.text.strip() for segment in segments
-        ).strip()
+        transcription = " ".join(segment.text.strip() for segment in segments).strip()
 
         return transcription
 

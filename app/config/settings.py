@@ -8,7 +8,9 @@ class Settings(BaseSettings):
     chunk_size: int = 1000
     chunk_overlap: int = 200
 
-    embedding_model_name: str = "BAAI/bge-m3"
+    embedding_model_name: str = (
+        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    )
     embedding_device: str = "cpu"
 
     qdrant_url: str = "http://localhost:6333"
@@ -23,6 +25,9 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     temperature: float = 0.2
     llm_timeout: int = 60
+
+    db_path: str = "data/db/hr.db"
+    eval_model_name: str = ""  # RAGAS judge; empty = llm_model_name
 
 
 settings = Settings()

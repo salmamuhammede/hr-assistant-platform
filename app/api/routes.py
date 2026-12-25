@@ -1,7 +1,6 @@
-
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, UploadFile
 from langgraph.types import Command
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -15,6 +14,7 @@ router = APIRouter()
 
 class Message(BaseModel):
     message: str = Field(min_length=3, max_length=1000)
+    thread_id: str | None = None  # send it again to continue a conversation
 
 
 class Decision(BaseModel):
@@ -48,7 +48,7 @@ def health() -> dict:
 
 @router.post("/chat")
 def chat(body: Message) -> dict:
-    thread_id = str(uuid4())
+    thread_id = body.thread_id or str(uuid4())
 
     logger.info("Chat request received | thread_id={}", thread_id)
 
@@ -102,7 +102,7 @@ def confirm(body: Decision) -> dict:
 
 
 @router.post("/voice")
-def voice(file: UploadFile) -> dict:
+def voice(file: UploadFile, thread_id: str | None = Form(None)) -> dict:
     logger.info(
         "Voice request received | filename={}",
         file.filename,
@@ -123,7 +123,7 @@ def voice(file: UploadFile) -> dict:
                 detail="Could not understand the audio.",
             )
 
-        return {"transcript": text, **chat(Message(message=text))}
+        return {"transcript": text, **chat(Message(message=text, thread_id=thread_id))}
 
     except HTTPException:
         raise

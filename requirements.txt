@@ -21,3 +21,6 @@ qdrant-client
 langgraph
 faster-whisper
 python-multipart
+pygraphviz
+grandalf
+ragas==0.4.4

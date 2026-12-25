@@ -1,5 +1,6 @@
 .PHONY: install frontend-install qdrant ingest index run agent frontend \
-        test lint format check docker-up docker-down docker-index docker-logs clean
+        test lint format check smoke smoke-docker eval eval-quick \
+        docker-up docker-down docker-index docker-logs clean
 
 PYTHON ?= python
 
@@ -42,6 +43,20 @@ format:
 	$(PYTHON) -m ruff format .
 
 check: lint test
+
+# End-to-end check (the API must be running)
+smoke:
+	$(PYTHON) scripts/smoke_test.py
+
+smoke-docker:
+	$(PYTHON) scripts/smoke_test.py http://localhost:3000/api
+
+# RAGAS evaluation (Qdrant must be running and indexed)
+eval-quick:
+	$(PYTHON) -m evaluation.run_ragas --limit 1
+
+eval:
+	$(PYTHON) -m evaluation.run_ragas
 
 # Docker
 docker-up:

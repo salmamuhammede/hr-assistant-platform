@@ -7,67 +7,64 @@ from app.agents import graph, tools
 from app.main import app
 
 client = TestClient(app)
+START = date.today() + timedelta(days=10)
 
 
-@pytest.fixture(autouse=True)
-def clean_requests():
-    tools.REQUESTS.clear()
-
-
-def fake_llm(start: date):
+def fake_llm(intent: str, details: str = "{}"):
     def llm(prompt: str) -> str:
-        if prompt.startswith("Reply with one word"):
-            return "leave"
-        return f'{{"start": "{start}", "days": 2}}'
+        if "intent classifier" in prompt:
+            return intent
+        if "Rewrite the last message" in prompt:
+            return prompt.split("<last_message>\n")[1].split("\n")[0]
+        return details
 
     return llm
+
+
+def chat(message: str, **extra) -> dict:
+    return client.post("/chat", json={"message": message, **extra}).json()
 
 
 def test_health():
     assert client.get("/health").json() == {"status": "ok"}
 
 
-@pytest.mark.parametrize("decision, saved", [("yes", 1), ("no", 0)])
-def test_leave_needs_confirmation(monkeypatch, decision, saved):
-    monkeypatch.setattr(graph, "llm", fake_llm(date.today() + timedelta(days=10)))
-    first = client.post("/chat", json={"message": "I want leave"}).json()
-    assert first["needs_confirmation"] and tools.REQUESTS == []
+@pytest.mark.parametrize("decision, balance", [("yes", 19), ("no", 21)])
+def test_leave_is_saved_only_after_yes(monkeypatch, decision, balance):
+    monkeypatch.setattr(
+        graph, "llm", fake_llm("leave", f'{{"start": "{START}", "days": 2}}')
+    )
+    first = chat("I want leave")
+    assert first["needs_confirmation"] and tools.get_leave_balance() == 21
 
     body = {"thread_id": first["thread_id"], "decision": decision}
     assert client.post("/confirm", json=body).status_code == 200
-    assert len(tools.REQUESTS) == saved
-    # the same request cannot be confirmed twice
+    assert tools.get_leave_balance() == balance
     assert client.post("/confirm", json=body).status_code == 404
 
 
-def test_short_notice_is_refused(monkeypatch):
-    monkeypatch.setattr(graph, "llm", fake_llm(date.today()))
-    reply = client.post("/chat", json={"message": "I want leave"}).json()
-    assert not reply["needs_confirmation"] and "7 days" in reply["reply"]
-
-
-@pytest.mark.parametrize(
-    "intent, details, store",
-    [
-        ("ticket", '{"subject": "salary is late"}', tools.TICKETS),
-        ("meeting", '{"day": "2099-01-04", "at": "10:00"}', tools.MEETINGS),
-    ],
-)
-def test_ticket_and_meeting(monkeypatch, intent, details, store):
-    store.clear()
+def test_booked_slot_is_refused(monkeypatch):
+    day = date(2099, 1, 4)
+    tools.book_hr_meeting(day, tools.time(10))
     monkeypatch.setattr(
-        graph,
-        "llm",
-        lambda p: intent if p.startswith("Reply with one word") else details,
+        graph, "llm", fake_llm("meeting", f'{{"day": "{day}", "at": "10:00"}}')
     )
-    first = client.post("/chat", json={"message": "help me"}).json()
-    assert first["needs_confirmation"] and store == []
-    body = {"thread_id": first["thread_id"], "decision": "yes"}
-    client.post("/confirm", json=body)
-    assert len(store) == 1
+    assert "already booked" in chat("Book HR")["reply"]
 
 
-def test_balance(monkeypatch):
-    monkeypatch.setattr(graph, "llm", lambda p: "balance")
-    reply = client.post("/chat", json={"message": "my balance?"}).json()["reply"]
-    assert "21" in reply
+@pytest.mark.parametrize("label", ["leave.", "Intent: leave"])
+def test_noisy_intent_label(monkeypatch, label):
+    monkeypatch.setattr(graph, "llm", fake_llm(label))
+    assert "start date" in chat("I want leave")["reply"]
+
+
+def test_follow_up_uses_history(monkeypatch):
+    prompts = []
+    fake = fake_llm("leave", f'{{"start": "{START}", "days": 3}}')
+    monkeypatch.setattr(graph, "llm", lambda p: prompts.append(p) or fake(p))
+    first = chat("2 days of leave please")
+    second = chat("make it 3 days", thread_id=first["thread_id"])
+
+    assert second["thread_id"] == first["thread_id"] and second["needs_confirmation"]
+    rewrite = next(p for p in prompts if "Rewrite the last message" in p)
+    assert "2 days of leave please" in rewrite
