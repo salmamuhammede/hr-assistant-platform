@@ -17,25 +17,29 @@ AI-powered HR assistant that answers policy questions, checks leave balances, an
 | --- | --- |
 | ![Home page, dark mode](docs/screenshots/home-dark.png) | ![Home page, light mode](docs/screenshots/home-light.png) |
 
-| Policy answer with sources | Request confirmation |
+| Chat answer (dark) | Chat answer (light) |
 | --- | --- |
-| ![Chat answer with sources](docs/screenshots/chat-answer-dark.png) | ![Confirmation step](docs/screenshots/chat-answer-light.png) |
+| ![Chat answer with sources](docs/screenshots/chat-answer-dark.png) | ![Chat answer, light mode](docs/screenshots/chat-answer-light.png) |
 
 ## ✨ Features
 
-- 📚 Answers HR policy questions using uploaded documents and identifies sources.
+- 📚 Answers HR policy questions from the documents in `data/raw` and names the sources, with page numbers for PDFs.
 - 🔎 Hybrid search combining semantic similarity and keyword matching.
 - 🌍 Supports Arabic and English questions.
 - 🎙️ Voice input using faster-whisper.
-- 🔊 Reads responses aloud in the browser.
+- 🔊 Reads the reply aloud in the browser for voice questions.
 - ✅ Handles leave requests, HR tickets, and meeting bookings, with user confirmation before saving.
+- 🧠 Understands follow-ups in the same conversation, such as "make it 3 days instead".
+- 💾 Saves leave requests, tickets and meetings in SQLite.
 - 🛡️ Basic rule-based prompt injection filtering.
 
 ## 🧠 How it works
 
 ```mermaid
 flowchart LR
-    M[Message] --> R{Route}
+    M[Message] --> G{Injection filter}
+    G -->|blocked| N[Refuse]
+    G -->|ok| R{Route}
     R -->|question| Q[RAG answer]
     R -->|balance| B[Leave balance]
     R -->|leave, ticket, meeting| C{Confirm?}
@@ -51,10 +55,9 @@ The application consists of three main services:
 - **Backend:** FastAPI API with a LangGraph-based HR assistant.
 - **Vector database:** Qdrant for storing and retrieving HR policy embeddings.
 
-The backend also connects to OpenRouter for LLM access and uses faster-whisper for speech-to-text.
+The backend also connects to OpenRouter for LLM access and uses faster-whisper for speech-to-text. Requests, tickets and meetings are stored in SQLite (`data/db/hr.db`).
 
 ---
-
 # 🚀 Getting Started
 
 There are two ways to run the project:
@@ -66,9 +69,9 @@ There are two ways to run the project:
 
 Make sure you have installed:
 
-- Python (use the version required by the project).
+- Python 3.11.
 - Conda or another Python environment manager.
-- Node.js and npm.
+- Node.js 22.12 or newer, with npm.
 - Docker Desktop with Docker Compose.
 - An OpenRouter API key.
 
@@ -80,7 +83,7 @@ From the project root, copy the example environment file:
 Copy-Item .env.example .env
 ```
 
-Open `.env` and configure the required variables, including your OpenRouter API key.
+Open `.env` and set `OPENROUTER_API_KEY` to your OpenRouter key.
 
 Keep `.env` private. Never commit API keys or other secrets to Git.
 
@@ -106,8 +109,6 @@ In this setup:
 conda create -n hr_assistant python=3.11 -y
 conda activate hr_assistant
 ```
-
-Use the Python version specified by your project if it differs.
 
 ### Step 2: Install Python dependencies
 
@@ -275,7 +276,7 @@ This removes the containers and network but normally preserves named volumes, in
 | Frontend | Runs locally | Runs in a container |
 | Qdrant | Docker container | Docker container |
 | Python dependencies | Conda environment | Docker image |
-| Code changes | Automatic reload with Uvicorn/Vite | Depends on volume mounts |
+| Code changes | Automatic reload with Uvicorn/Vite | Rebuild the images |
 | Debugging | Easier with local IDE | Usually through container logs |
 | Environment consistency | Depends on local setup | More consistent |
 | Best use | Daily development | Integration testing and deployment |
@@ -301,10 +302,7 @@ npm install
 
 **Docker:**
 
-Whether code changes require rebuilding depends on your Compose configuration.
-
-- If source code is mounted as a volume, changes may be reflected without rebuilding.
-- If source code is copied into the Docker image, rebuild the affected service:
+The source code and `data/` are copied into the images, so rebuild after changing them:
 
 ```powershell
 docker compose up --build -d
@@ -345,6 +343,26 @@ If formatting is needed, run Ruff format and repeat the checks.
 
 ---
 
+# ✅ End-to-End Check and Evaluation
+
+With the API running, check the main flows. This saves no requests:
+
+```powershell
+python scripts/smoke_test.py                             # local
+python scripts/smoke_test.py http://localhost:3000/api   # Docker
+```
+
+Score the RAG answers with RAGAS (Qdrant running and indexed):
+
+```powershell
+python -m evaluation.run_ragas --limit 1   # quick trial
+python -m evaluation.run_ragas             # all questions
+```
+
+The questions are in `evaluation/testset.jsonl` and the results go to `evaluation/results.csv`. Set `EVAL_MODEL_NAME` in `.env` to use a different judge model. Free models may hit rate limits. To save memory, stop the API before running it.
+
+---
+
 # 🛠️ Makefile Shortcuts
 
 The project includes a Makefile to simplify common commands.
@@ -363,6 +381,10 @@ The project includes a Makefile to simplify common commands.
 | `make lint` | Check code quality |
 | `make format` | Format code |
 | `make check` | Run lint and tests |
+| `make smoke` | Check the running local app |
+| `make smoke-docker` | Check the running Docker app |
+| `make eval-quick` | Trial RAGAS run |
+| `make eval` | Full RAGAS evaluation |
 | `make docker-up` | Start Docker services |
 | `make docker-down` | Stop Docker services |
 | `make docker-index` | Index documents inside Docker |
@@ -405,6 +427,7 @@ hr-assistant/
 │   ├── agents/       # LangGraph router and HR tools
 │   ├── api/          # FastAPI routes
 │   ├── config/       # Application settings and prompts
+│   ├── db/           # SQLite storage
 │   ├── guardrails/   # Prompt injection filter
 │   ├── ingestion/    # Load, clean, chunk, embed, and index
 │   ├── rag/          # Search and answer chain
@@ -414,8 +437,10 @@ hr-assistant/
 ├── data/
 │   └── raw/          # Sample HR policy documents
 │
-├── evaluation/       # Quality evaluation (planned)
+├── docs/             # Screenshots
+├── evaluation/       # RAGAS evaluation
 ├── frontend/         # React web application
+├── scripts/          # End-to-end smoke test
 ├── tests/            # Automated tests
 │
 ├── .env.example
@@ -465,9 +490,10 @@ If you added or changed policy documents, run the indexer again:
 python -m app.ingestion.indexer
 ```
 
-For Docker:
+For Docker, rebuild first, because `data/` is copied into the image:
 
 ```powershell
+docker compose up --build -d
 docker compose exec api python -m app.ingestion.indexer
 ```
 
@@ -496,10 +522,12 @@ The `-v` flag removes Compose-managed named volumes and can delete your indexed 
 # ⚠️ Limitations
 
 - HR policies are invented sample data.
+- Most replies for agent actions are in English, even for Arabic messages.
 - There is no user authentication or login system.
-- Requests and conversation state are not persistent across server restarts.
+- Conversation memory and pending confirmations are lost when the server restarts.
 - The prompt injection filter is basic and can be bypassed by rewording.
-- Evaluation is planned but not yet implemented.
+- RAGAS evaluation is set up, but scores have not been reported yet.
+- Running all models locally needs a lot of memory.
 
 ---
 
