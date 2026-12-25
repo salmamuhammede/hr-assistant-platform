@@ -79,16 +79,21 @@ def extract(message: str, schema: type[BaseModel], example: str):
         return None
 
 
+
 def route(state: State) -> State:
-    label = llm(get_intent_prompt(state["message"]))
-    words = re.findall(r"[a-z]+", label.lower())
-    intents = ("balance", "leave", "ticket", "meeting")
-    intent = next((w for w in words if w in intents), "question")
-    logger.info("Intent: {}", intent)
+    label = llm(get_intent_prompt(state["message"])).strip().lower()
+
+    intents = {"question", "balance", "leave", "ticket", "meeting"}
+
+    intent = label if label in intents else "question"
+
+    logger.info("Intent classified as: {}", intent)
+
     return {
         "intent": intent,
         "history": [{"role": "user", "content": state["message"]}],
     }
+
 
 
 def answer(state: State) -> State:
