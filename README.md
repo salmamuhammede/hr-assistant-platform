@@ -193,7 +193,11 @@ You can leave Qdrant running between development sessions if you want.
 
 **Recommended for testing the complete application in a consistent environment.**
 
-In this setup, Docker Compose manages the backend, frontend, and Qdrant.
+In this setup, Docker Compose manages three services:
+
+- **Web:** React frontend.
+- **API:** FastAPI backend.
+- **Qdrant:** Vector database.
 
 ## B.1 First-time setup
 
@@ -201,13 +205,13 @@ Make sure Docker Desktop is running and your `.env` file is configured.
 
 Build the images and start all services:
 
-```powershell
+```bash
 docker compose up --build -d
 ```
 
 Index the HR policies inside the running API container:
 
-```powershell
+```bash
 docker compose exec api python -m app.ingestion.indexer
 ```
 
@@ -215,61 +219,52 @@ The `exec api` command runs the indexer inside the API container, using the cont
 
 ## B.2 Run the project (every time)
 
-Once the images have been built, start the application with:
+Once the images have been built, start all services:
 
-```powershell
+```bash
 docker compose up -d
 ```
 
-Docker will start the configured services.
+Docker starts the configured services:
 
-You do not need `--build` every time. Use it when changes to the Docker image or its dependencies require a rebuild.
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:3000 |
+| FastAPI | http://localhost:8000 |
+| API documentation | http://localhost:8000/docs |
+| Qdrant | http://localhost:6333/dashboard |
 
-Check the actual frontend and API URLs using the ports configured in `docker-compose.yml`.
+You do not need `--build` every time. Use it when Dockerfile instructions, dependencies, or other image contents change.
 
-## B.3 Stop the project
+## B.3 Check service status
 
-Stop and remove the containers and Compose network:
+```bash
+docker compose ps
+```
 
-```powershell
+## B.4 View logs
+
+```bash
+# All services
+docker compose logs -f
+
+# Backend
+docker compose logs -f api
+
+# Frontend
+docker compose logs -f web
+
+# Qdrant
+docker compose logs -f qdrant
+```
+
+## B.5 Stop the application
+
+```bash
 docker compose down
 ```
 
-This normally preserves named volumes, including persistent Qdrant data.
-
-To stop containers without removing them:
-
-```powershell
-docker compose stop
-```
-
-## B.4 Useful Docker commands
-
-```powershell
-# Check running containers
-docker compose ps
-
-# View logs from all services
-docker compose logs -f
-
-# View API logs only
-docker compose logs -f api
-
-# Restart the API service
-docker compose restart api
-
-# Rebuild images and restart services
-docker compose up --build -d
-
-# Run tests inside the API container
-docker compose exec api python -m pytest -q
-
-# Index policies inside the API container
-docker compose exec api python -m app.ingestion.indexer
-```
-
-The test command requires pytest to be installed in the API image.
-
+This removes the containers and network but normally preserves named volumes, including Qdrant data and the Hugging Face model cache.
 ---
 
 # 🔄 Local Development vs Docker
